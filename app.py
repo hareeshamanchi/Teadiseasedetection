@@ -1,3 +1,4 @@
+import hashlib
 import io
 import time
 import gc
@@ -382,7 +383,6 @@ with st.sidebar:
 # IMAGE UPLOAD
 # ============================================================
 
-st.markdown('<div class="upload-card">', unsafe_allow_html=True)
 st.markdown("### 📤 Upload a Tea-Leaf Image")
 uploaded_file = st.file_uploader(
     "Choose a JPG, JPEG or PNG image",
@@ -392,7 +392,6 @@ uploaded_file = st.file_uploader(
         "png"
     ]
 )
-st.markdown('</div>', unsafe_allow_html=True)
 
 if uploaded_file is None:
 
@@ -633,6 +632,79 @@ if len(yolox_df) > 0:
 # TWO MODEL SUMMARY
 # ============================================================
 
+# ============================================================
+# OVERALL RESULT
+# ============================================================
+
+# The two models name some classes differently.
+COMMON_NAME = {
+    "Brown Blight": "Brown Blight / Brown Spot",
+    "Brown Spot Disease": "Brown Blight / Brown Spot",
+    "White Spot Disease": "White Spot",
+}
+
+
+def common_name(name):
+    return COMMON_NAME.get(name, name)
+
+
+def box_overlap(a, b):
+    """Intersection over union of two predicted boxes."""
+    width = max(0, min(a["x2"], b["x2"]) - max(a["x1"], b["x1"]))
+    height = max(0, min(a["y2"], b["y2"]) - max(a["y1"], b["y1"]))
+    both = width * height
+    total = (
+        (a["x2"] - a["x1"]) * (a["y2"] - a["y1"])
+        + (b["x2"] - b["x1"]) * (b["y2"] - b["y1"])
+        - both
+    )
+    return both / total if total > 0 else 0
+
+
+st.markdown("---")
+st.markdown('<div class="section-title">✅ Overall Result</div>', unsafe_allow_html=True)
+
+if yolo11_top is None and yolox_top is None:
+
+    st.info(
+        "**Neither model found a disease.** This does not prove the leaf "
+        "is healthy. Try a closer, sharper photo."
+    )
+
+elif yolo11_top is None or yolox_top is None:
+
+    name, top = (
+        ("AI Detection", yolo11_top)
+        if yolo11_top is not None
+        else ("AI Analysis", yolox_top)
+    )
+
+    st.warning(
+        f"**Only {name} found something: {top['Disease']}.** "
+        "Treat this as uncertain."
+    )
+
+elif common_name(yolo11_top["Disease"]) != common_name(yolox_top["Disease"]):
+
+    st.warning(
+        f"**The models disagree.** AI Detection says {yolo11_top['Disease']}. "
+        f"AI Analysis says {yolox_top['Disease']}."
+    )
+
+elif box_overlap(yolo11_top, yolox_top) >= 0.5:
+
+    st.success(
+        f"**Both models agree: {common_name(yolo11_top['Disease'])}**, "
+        "on the same spot."
+    )
+
+else:
+
+    st.info(
+        f"**Both models say {common_name(yolo11_top['Disease'])}**, "
+        "but their strongest boxes are on different spots."
+    )
+
 st.markdown("---")
 
 st.markdown('<div class="section-title">🔎 Detection Results</div>', unsafe_allow_html=True)
@@ -795,6 +867,37 @@ with col2:
         )
 
 
+
+# ============================================================
+# MODEL COMPARISON
+# ============================================================
+
+st.markdown("---")
+st.markdown('<div class="section-title">⚖️ Model Comparison</div>', unsafe_allow_html=True)
+
+
+def summarize(top, count, seconds):
+    return [
+        top["Disease"] if top is not None else "Nothing found",
+        f"{top['Confidence'] * 100:.2f}%" if top is not None else "-",
+        str(count),
+        f"{seconds * 1000:.1f} ms",
+    ]
+
+
+st.table(pd.DataFrame(
+    {
+        "AI Detection (YOLO11)": summarize(yolo11_top, len(yolo11_df), yolo11_time),
+        "AI Analysis (YOLOX)": summarize(yolox_top, len(yolox_df), yolox_time),
+    },
+    index=["Top disease", "Confidence", "Spots found", "Time taken"],
+))
+
+st.caption(
+    "Confidence is each model's own score. A higher number does not "
+    "mean that model is more accurate."
+)
+
 # ============================================================
 # ALL DETECTIONS
 # ============================================================
@@ -912,73 +1015,31 @@ with col2:
 # ============================================================
 
 st.markdown("---")
-
 st.markdown('<div class="section-title">🦠 Disease Intelligence</div>', unsafe_allow_html=True)
 
+found = [
+    top["Disease"] for top in (yolo11_top, yolox_top) if top is not None
+]
 
-disease_for_info = None
+# One entry per disease, even when the two models name it differently.
+unique = {common_name(name): name for name in found}
 
-if yolo11_top is not None:
+if not unique:
+    st.write("No disease was detected, so there are no details to show.")
 
-    disease_for_info = (
-        yolo11_top["Disease"]
-    )
+for title, name in unique.items():
 
-elif yolox_top is not None:
+    info = DISEASE_INFO.get(name, {})
+    st.markdown(f"#### {title}")
 
-    disease_for_info = (
-        yolox_top["Disease"]
-    )
-
-
-if disease_for_info is not None:
-
-    info = DISEASE_INFO.get(
-        disease_for_info,
-        {}
-    )
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-
-        st.markdown(
-            "### Description"
-        )
-
-        st.write(
-            info.get(
-                "description",
-                "Disease information is not available."
-            )
-        )
-
-    with col2:
-
-        st.markdown(
-            "### Visual Symptoms"
-        )
-
-        st.write(
-            info.get(
-                "symptoms",
-                "See the highlighted detection region."
-            )
-        )
-
-    with col3:
-
-        st.markdown(
-            "### Potential Impact"
-        )
-
-        st.write(
-            info.get(
-                "impact",
-                "Interpret this as a model prediction."
-            )
-        )
-
+    for column, heading, key in zip(
+        st.columns(3),
+        ("Description", "Visual Symptoms", "Potential Impact"),
+        ("description", "symptoms", "impact"),
+    ):
+        with column:
+            st.markdown(f"**{heading}**")
+            st.write(info.get(key, "Not available."))
 
 # ============================================================
 # YOLOX GRAD-CAM
@@ -996,37 +1057,39 @@ st.caption(
 
 if yolox_top is not None:
 
-    # Find corresponding detection
-    top_index = int(
-        yolox_df[
-            "Confidence"
-        ].idxmax()
+    selected_index = st.selectbox(
+        "Detection to explain",
+        range(len(yolox_detections)),
+        format_func=lambda i: (
+            f"{i + 1}. {yolox_detections[i]['class_name']} "
+            f"({yolox_detections[i]['confidence'] * 100:.2f}%)"
+        ),
     )
 
-    selected_yolox_detection = (
-        yolox_detections[
-            top_index
-        ]
-    )
+    # Computed once per image and detection, then reused on reruns.
+    cam_key = (hashlib.md5(image_bytes).hexdigest(), selected_index)
 
-    # Run the expensive Grad-CAM backward pass only when requested.
-    if st.button("🔥 Generate Visual Explanation"):
-
-        with st.spinner(
-            "Generating AI Analysis Visual Explanation..."
-        ):
+    with st.spinner(
+        "Generating AI Analysis Visual Explanation..."
+    ):
 
             try:
 
-                cam_result = (
-                    generate_yolox_gradcam(
-                        model=yolox_model,
-                        exp=yolox_exp,
-                        device=yolox_device,
-                        image=image_bgr,
-                        detection=selected_yolox_detection
+                if st.session_state.get("cam_key") != cam_key:
+
+                    st.session_state["cam_result"] = (
+                        generate_yolox_gradcam(
+                            model=yolox_model,
+                            exp=yolox_exp,
+                            device=yolox_device,
+                            image=image_bgr,
+                            detection=yolox_detections[selected_index]
+                        )
                     )
-                )
+                    st.session_state["cam_key"] = cam_key
+                    yolox_model.zero_grad(set_to_none=True)
+
+                cam_result = st.session_state["cam_result"]
 
                 heatmap_bgr = cam_result[
                     "heatmap"
@@ -1147,97 +1210,6 @@ else:
     st.info(
         "AI Analysis did not produce a detection, "
         "so a detection-specific heatmap cannot be generated."
-    )
-
-
-# ============================================================
-# MODEL COMPARISON
-# ============================================================
-
-st.markdown("---")
-
-st.markdown('<div class="section-title">⚖️ Model Comparison</div>', unsafe_allow_html=True)
-
-
-comparison_rows = []
-
-
-if yolo11_top is not None:
-
-    comparison_rows.append({
-
-        "Model":
-            "AI Detection",
-
-        "Predicted Disease":
-            yolo11_top["Disease"],
-
-        "Confidence":
-            yolo11_top["Confidence"],
-
-        "Detections":
-            len(yolo11_df),
-
-        "Inference (ms)":
-            yolo11_time * 1000,
-
-    })
-
-
-if yolox_top is not None:
-
-    comparison_rows.append({
-
-        "Model":
-            "AI Analysis",
-
-        "Predicted Disease":
-            yolox_top["Disease"],
-
-        "Confidence":
-            yolox_top["Confidence"],
-
-        "Detections":
-            len(yolox_df),
-
-        "Inference (ms)":
-            yolox_time * 1000,
-
-    })
-
-
-if comparison_rows:
-
-    comparison_df = pd.DataFrame(
-        comparison_rows
-    )
-
-    comparison_df[
-        "Confidence"
-    ] = (
-        comparison_df[
-            "Confidence"
-        ] * 100
-    ).round(2)
-
-    comparison_df[
-        "Inference (ms)"
-    ] = comparison_df[
-        "Inference (ms)"
-    ].round(2)
-
-    comparison_df.rename(
-        columns={
-            "Confidence":
-                "Confidence (%)"
-        },
-        inplace=True
-    )
-
-    st.dataframe(
-        comparison_df,
-        width="stretch",
-        hide_index=True
     )
 
 
