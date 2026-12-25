@@ -1051,18 +1051,76 @@ st.markdown('<div class="section-title">🔥 Explainable AI · AI Analysis Visua
 
 st.caption(
     "The heatmap highlights image regions contributing "
-    "to the selected AI Analysis detection."
+    "to the selected AI Analysis detection. It is shown only inside "
+    "the predicted box and a small margin around it."
 )
 
 
-if yolox_top is not None:
+def render_cam(image, cam_result, detection):
+    """Heatmap inside the predicted box only, with a white box and label."""
+    height, width = image.shape[:2]
+    x1, y1, x2, y2 = (int(v) for v in detection["bbox"])
+
+    # Small margin around the box so edge activations are not cut off.
+    pad_x, pad_y = int((x2 - x1) * 0.1) + 4, int((y2 - y1) * 0.1) + 4
+
+    mask = np.zeros((height, width), dtype=np.float32)
+    mask[max(0, y1 - pad_y):y2 + pad_y, max(0, x1 - pad_x):x2 + pad_x] = 1
+
+    cam = cam_result["grayscale_cam"] * mask
+    if cam.max() > 0:
+        cam = cam / cam.max()
+
+    heatmap = cv2.applyColorMap(np.uint8(255 * cam), cv2.COLORMAP_JET)
+    overlay = cv2.addWeighted(image, 0.55, heatmap, 0.45, 0)
+
+    scale = max(0.5, min(height, width) / 1000)
+    thickness = max(1, round(2 * scale))
+    cv2.rectangle(overlay, (x1, y1), (x2, y2), (255, 255, 255), thickness)
+    cv2.putText(
+        overlay,
+        f"{detection['class_name']} {detection['confidence']:.2f}",
+        (x1, max(int(25 * scale), y1 - 8)),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.75 * scale,
+        (255, 255, 255),
+        thickness,
+        cv2.LINE_AA
+    )
+
+    return heatmap, overlay
+
+
+# If nothing passes 25%, explain the best weak guess instead.
+cam_detections = yolox_detections
+
+if not cam_detections:
+
+    cam_detections = predict_yolox(
+        model=yolox_model,
+        exp=yolox_exp,
+        device=yolox_device,
+        image=image_bgr,
+        confidence_threshold=0.01
+    )["detections"][:1]
+
+    if cam_detections:
+        st.warning(
+            "AI Analysis has no detection above 25%. The heatmap below is for "
+            f"its best weak guess ({cam_detections[0]['class_name']}, "
+            f"{cam_detections[0]['confidence'] * 100:.2f}%). "
+            "Do not treat it as a diagnosis."
+        )
+
+
+if cam_detections:
 
     selected_index = st.selectbox(
         "Detection to explain",
-        range(len(yolox_detections)),
+        range(len(cam_detections)),
         format_func=lambda i: (
-            f"{i + 1}. {yolox_detections[i]['class_name']} "
-            f"({yolox_detections[i]['confidence'] * 100:.2f}%)"
+            f"{i + 1}. {cam_detections[i]['class_name']} "
+            f"({cam_detections[i]['confidence'] * 100:.2f}%)"
         ),
     )
 
@@ -1083,7 +1141,7 @@ if yolox_top is not None:
                             exp=yolox_exp,
                             device=yolox_device,
                             image=image_bgr,
-                            detection=yolox_detections[selected_index]
+                            detection=cam_detections[selected_index]
                         )
                     )
                     st.session_state["cam_key"] = cam_key
@@ -1091,13 +1149,11 @@ if yolox_top is not None:
 
                 cam_result = st.session_state["cam_result"]
 
-                heatmap_bgr = cam_result[
-                    "heatmap"
-                ]
-
-                overlay_bgr = cam_result[
-                    "overlay"
-                ]
+                heatmap_bgr, overlay_bgr = render_cam(
+                    image_bgr,
+                    cam_result,
+                    cam_detections[selected_index]
+                )
 
                 col1, col2 = st.columns(2)
 
@@ -1208,8 +1264,8 @@ if yolox_top is not None:
 else:
 
     st.info(
-        "AI Analysis did not produce a detection, "
-        "so a detection-specific heatmap cannot be generated."
+        "AI Analysis found no candidate box at all, even at 1%, "
+        "so there is nothing to explain for this image."
     )
 
 
