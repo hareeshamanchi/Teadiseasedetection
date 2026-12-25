@@ -318,11 +318,11 @@ st.sidebar.success("Detection engine ready")
 
 st.sidebar.markdown("### Model Configuration")
 st.sidebar.markdown(
-    "**AI Detection**  \\n"
+    "**AI Detection**  \n"
     "Fixed confidence: **39%**"
 )
 st.sidebar.markdown(
-    "**AI Analysis**  \\n"
+    "**AI Analysis**  \n"
     "Fixed confidence: **25%**"
 )
 
@@ -442,7 +442,7 @@ with st.spinner(
     start_time = time.perf_counter()
 
     yolo11_results = yolo11_model.predict(
-        source=image_rgb,
+        source=image_bgr,
         imgsz=640,
         conf=0.39,
         iou=0.45,
